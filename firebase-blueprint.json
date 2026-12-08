@@ -1,0 +1,243 @@
+{
+  "entities": {
+    "ElectionConfig": {
+      "title": "ElectionConfig",
+      "description": "Global election schedule, campus identity, campus email domain policy, and active categories configured by Admin Panitia.",
+      "type": "object",
+      "properties": {
+        "campusName": { "type": "string", "description": "Official university/campus name used for AI OCR KTM validation." },
+        "campusAliasKeywords": { "type": "string", "description": "Comma-separated campus abbreviation or keywords." },
+        "nimFormatHint": { "type": "string", "description": "Expected NIM format hint." },
+        "allowedCampusEmailDomains": { "type": "array", "description": "Official campus Google Workspace email domains (e.g. mhs.kampus.ac.id)." },
+        "requireCampusEmailDomain": { "type": "boolean", "description": "When true, non-admin voters must sign in using an allowed campus email domain." },
+        "enforceSingleDevicePerVoter": { "type": "boolean", "description": "When true, each physical Android device may bind to only 1 student account / 1 NIM." },
+        "supportedFaculties": { "type": "array", "description": "List of official faculty names." },
+        "electionCycleId": { "type": "string", "description": "Unique identifier for the current election cycle." },
+        "electionTitle": { "type": "string", "description": "Display title of the current election." },
+        "votingOpen": { "type": "boolean", "description": "Whether voting booths are currently open." },
+        "votingStartAt": { "type": ["string", "null"], "format": "date-time", "description": "Scheduled start date/time for voting." },
+        "votingEndAt": { "type": ["string", "null"], "format": "date-time", "description": "Scheduled end/closing date/time for voting." },
+        "showLiveResultsToVoters": { "type": "boolean", "description": "Whether voters can view live Real Count results." },
+        "enableBem": { "type": "boolean", "description": "Whether BEM / Presma ballot is active." },
+        "bemScheduleText": { "type": "string", "description": "Schedule label for BEM / Presma." },
+        "enableDpmUniv": { "type": "boolean", "description": "Whether DPM Universitas ballot is active." },
+        "dpmUnivScheduleText": { "type": "string", "description": "Schedule label for DPM Universitas." },
+        "enableDpmFak": { "type": "boolean", "description": "Whether DPM Fakultas ballot is active." },
+        "activeDpmFaculties": { "type": "array", "description": "Faculties currently holding DPM Fakultas election." },
+        "dpmFakScheduleText": { "type": "string", "description": "Schedule label for DPM Fakultas." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update (FieldValue.serverTimestamp())." }
+      },
+      "required": [
+        "campusName",
+        "supportedFaculties",
+        "electionCycleId",
+        "electionTitle",
+        "votingOpen",
+        "showLiveResultsToVoters",
+        "enableBem",
+        "enableDpmUniv",
+        "enableDpmFak",
+        "activeDpmFaculties",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized Panitia / KPU Mahasiswa admin account keyed by UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "roleLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "displayName", "roleLabel", "createdAt"]
+    },
+    "AdminEmail": {
+      "title": "AdminEmail",
+      "description": "Email-based Panitia / KPU access whitelist keyed by lowercase email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "roleLabel": { "type": "string" },
+        "active": { "type": "boolean" },
+        "addedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "roleLabel", "active", "addedByUid", "createdAt"]
+    },
+    "DptEntry": {
+      "title": "DptEntry",
+      "description": "Official campus Daftar Pemilih Tetap (DPT) student record keyed by NIM.",
+      "type": "object",
+      "properties": {
+        "nim": { "type": "string" },
+        "fullName": { "type": "string" },
+        "normalizedName": { "type": "string" },
+        "faculty": { "type": "string" },
+        "studyProgram": { "type": "string" },
+        "campusEmail": { "type": "string" },
+        "eligible": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nim", "fullName", "normalizedName", "faculty", "studyProgram", "eligible", "updatedAt"]
+    },
+    "NimClaim": {
+      "title": "NimClaim",
+      "description": "Immutable 1-NIM-to-1-Google-Account lock document keyed by NIM.",
+      "type": "object",
+      "properties": {
+        "nim": { "type": "string" },
+        "userId": { "type": "string" },
+        "faculty": { "type": "string" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nim", "userId", "faculty", "claimedAt"]
+    },
+    "DeviceClaim": {
+      "title": "DeviceClaim",
+      "description": "Immutable 1-Device-to-1-Student-Account/NIM lock document keyed by SHA-256 deviceHash.",
+      "type": "object",
+      "properties": {
+        "deviceHash": { "type": "string" },
+        "userId": { "type": "string" },
+        "emailMasked": { "type": "string" },
+        "nim": { "type": "string" },
+        "deviceModel": { "type": "string" },
+        "claimedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceHash", "userId", "emailMasked", "nim", "deviceModel", "claimedAt", "updatedAt"]
+    },
+    "VoterProfile": {
+      "title": "VoterProfile",
+      "description": "Authenticated voter profile and identity verification state keyed by UID.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "nim": { "type": "string" },
+        "fullName": { "type": "string" },
+        "faculty": { "type": "string" },
+        "studyProgram": { "type": "string" },
+        "deviceHash": { "type": "string" },
+        "verificationStatus": { "type": "string", "enum": ["unverified", "pending_review", "verified", "rejected"] },
+        "verificationMethod": { "type": "string", "enum": ["none", "ktm_ocr", "campus_email", "manual_review"] },
+        "detectedCampusName": { "type": "string" },
+        "ocrConfidence": { "type": "number" },
+        "ocrNotes": { "type": "string" },
+        "votedCategories": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "verificationStatus", "votedCategories", "updatedAt"]
+    },
+    "Candidate": {
+      "title": "Candidate",
+      "description": "Election candidate / paslon with vision, missions, featured programs, and atomic vote tally.",
+      "type": "object",
+      "properties": {
+        "category": { "type": "string", "enum": ["BEM_UNIV", "DPM_UNIV", "DPM_FAK"] },
+        "faculty": { "type": "string" },
+        "ballotNumber": { "type": "integer" },
+        "leaderName": { "type": "string" },
+        "deputyName": { "type": "string" },
+        "tagline": { "type": "string" },
+        "vision": { "type": "string" },
+        "missions": { "type": "array" },
+        "featuredPrograms": { "type": "array" },
+        "active": { "type": "boolean" },
+        "voteCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "category",
+        "faculty",
+        "ballotNumber",
+        "leaderName",
+        "deputyName",
+        "tagline",
+        "vision",
+        "missions",
+        "featuredPrograms",
+        "active",
+        "voteCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BallotReceipt": {
+      "title": "BallotReceipt",
+      "description": "Immutable per-category anti-double-vote receipt keyed by {uid}_{cycleId}_{category}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "nim": { "type": "string" },
+        "electionCycleId": { "type": "string" },
+        "category": { "type": "string", "enum": ["BEM_UNIV", "DPM_UNIV", "DPM_FAK"] },
+        "faculty": { "type": "string" },
+        "deviceHash": { "type": "string" },
+        "receiptHash": { "type": "string" },
+        "votedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "nim", "electionCycleId", "category", "faculty", "receiptHash", "votedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable audit log entry for identity verification, admin configuration, and anonymized ballot cast.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorLabel": { "type": "string" },
+        "actionType": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorLabel", "actionType", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/electionConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ElectionConfig" },
+      "description": "Current election configuration document (/electionConfig/current)."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "UID-keyed authorized Panitia admin accounts."
+    },
+    "/adminEmails/{emailId}": {
+      "schema": { "$ref": "#/entities/AdminEmail" },
+      "description": "Email-keyed authorized Panitia / KPU accounts."
+    },
+    "/dpt/{nim}": {
+      "schema": { "$ref": "#/entities/DptEntry" },
+      "description": "Official campus DPT whitelist indexed by NIM."
+    },
+    "/nimClaims/{nim}": {
+      "schema": { "$ref": "#/entities/NimClaim" },
+      "description": "Atomic 1-NIM-1-account lock records."
+    },
+    "/deviceClaims/{deviceHash}": {
+      "schema": { "$ref": "#/entities/DeviceClaim" },
+      "description": "Atomic 1-Device-1-student-account/NIM lock records."
+    },
+    "/voters/{uid}": {
+      "schema": { "$ref": "#/entities/VoterProfile" },
+      "description": "Voter verification profile and voted categories."
+    },
+    "/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/Candidate" },
+      "description": "Candidates for BEM_UNIV, DPM_UNIV, and DPM_FAK."
+    },
+    "/ballotReceipts/{receiptId}": {
+      "schema": { "$ref": "#/entities/BallotReceipt" },
+      "description": "Immutable digital ballot receipts preventing double votes."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable election audit logs."
+    }
+  }
+}

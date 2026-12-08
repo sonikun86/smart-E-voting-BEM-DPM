@@ -1,0 +1,6 @@
+{
+  "name": "E-Voting BEM DPM",
+  "description": "Aplikasi Smart E-Voting untuk pemilihan BEM/Presma, DPM Universitas, dan DPM Fakultas dengan verifikasi KTM berbasis AI OCR, Real Count real-time, dan Panel Admin Panitia.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

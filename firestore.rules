@@ -1,0 +1,688 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 150 && id.matches('^[^/]+@[^/]+\\.[^/]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email != null &&
+             request.auth.token.email.lower() == 'soni.2024@mhs.unisda.ac.id';
+    }
+
+    function isAdminEmailDoc() {
+      return isSignedIn() &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email != null &&
+             exists(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())) &&
+             get(/databases/$(database)/documents/adminEmails/$(request.auth.token.email.lower())).data.active == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() ||
+             isAdminEmailDoc() ||
+             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidCategory(cat) {
+      return cat in ['BEM_UNIV', 'DPM_UNIV', 'DPM_FAK'];
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list &&
+             arr.size() <= maxLen &&
+             (arr.size() == 0 || arr[0] is string);
+    }
+
+    // --- Validation Helpers ---
+    function isValidElectionConfig(data) {
+      return data.campusName is string && data.campusName.size() >= 1 && data.campusName.size() <= 120 &&
+             (!('campusAliasKeywords' in data) || (data.campusAliasKeywords is string && data.campusAliasKeywords.size() <= 300)) &&
+             (!('nimFormatHint' in data) || (data.nimFormatHint is string && data.nimFormatHint.size() <= 100)) &&
+             (!('allowedCampusEmailDomains' in data) || isValidStringList(data.allowedCampusEmailDomains, 15)) &&
+             (!('requireCampusEmailDomain' in data) || data.requireCampusEmailDomain is bool) &&
+             (!('enforceSingleDevicePerVoter' in data) || data.enforceSingleDevicePerVoter is bool) &&
+             isValidStringList(data.supportedFaculties, 25) &&
+             isValidId(data.electionCycleId) && data.electionCycleId.size() <= 64 &&
+             data.electionTitle is string && data.electionTitle.size() >= 1 && data.electionTitle.size() <= 120 &&
+             data.votingOpen is bool &&
+             (!('votingStartAt' in data) || data.votingStartAt == null || data.votingStartAt is timestamp) &&
+             (!('votingEndAt' in data) || data.votingEndAt == null || data.votingEndAt is timestamp) &&
+             (
+               !('votingStartAt' in data) || data.votingStartAt == null ||
+               !('votingEndAt' in data) || data.votingEndAt == null ||
+               data.votingEndAt > data.votingStartAt
+             ) &&
+             data.showLiveResultsToVoters is bool &&
+             data.enableBem is bool &&
+             (!('bemScheduleText' in data) || (data.bemScheduleText is string && data.bemScheduleText.size() <= 100)) &&
+             data.enableDpmUniv is bool &&
+             (!('dpmUnivScheduleText' in data) || (data.dpmUnivScheduleText is string && data.dpmUnivScheduleText.size() <= 100)) &&
+             data.enableDpmFak is bool &&
+             isValidStringList(data.activeDpmFaculties, 25) &&
+             (!('dpmFakScheduleText' in data) || (data.dpmFakScheduleText is string && data.dpmFakScheduleText.size() <= 100)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminUser(data) {
+      return isValidId(data.userId) &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             data.roleLabel is string && data.roleLabel.size() >= 1 && data.roleLabel.size() <= 60 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidAdminEmail(data) {
+      return isValidEmailId(data.email) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             data.roleLabel is string && data.roleLabel.size() >= 1 && data.roleLabel.size() <= 60 &&
+             data.active is bool &&
+             isValidId(data.addedByUid) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidDptEntry(data) {
+      return isValidId(data.nim) && data.nim.size() >= 3 && data.nim.size() <= 32 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120 &&
+             data.normalizedName is string && data.normalizedName.size() >= 2 && data.normalizedName.size() <= 120 &&
+             data.faculty is string && data.faculty.size() >= 2 && data.faculty.size() <= 80 &&
+             data.studyProgram is string && data.studyProgram.size() >= 2 && data.studyProgram.size() <= 80 &&
+             (!('campusEmail' in data) || (data.campusEmail is string && data.campusEmail.size() <= 150)) &&
+             data.eligible is bool &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidNimClaim(data) {
+      return isValidId(data.nim) && data.nim.size() >= 3 && data.nim.size() <= 32 &&
+             isValidId(data.userId) &&
+             data.faculty is string && data.faculty.size() >= 2 && data.faculty.size() <= 80 &&
+             data.claimedAt is timestamp && data.claimedAt <= request.time;
+    }
+
+    function isValidDeviceClaim(data) {
+      return isValidId(data.deviceHash) && data.deviceHash.size() >= 16 && data.deviceHash.size() <= 128 &&
+             isValidId(data.userId) &&
+             data.emailMasked is string && data.emailMasked.size() >= 3 && data.emailMasked.size() <= 150 &&
+             data.nim is string && data.nim.size() <= 32 &&
+             data.deviceModel is string && data.deviceModel.size() >= 1 && data.deviceModel.size() <= 80 &&
+             data.claimedAt is timestamp && data.claimedAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidVoterProfile(data) {
+      return isValidId(data.userId) &&
+             data.email is string && data.email.size() <= 150 &&
+             (!('nim' in data) || (data.nim is string && data.nim.size() <= 32)) &&
+             (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 120)) &&
+             (!('faculty' in data) || (data.faculty is string && data.faculty.size() <= 80)) &&
+             (!('studyProgram' in data) || (data.studyProgram is string && data.studyProgram.size() <= 80)) &&
+             (!('deviceHash' in data) || (data.deviceHash is string && data.deviceHash.size() <= 128)) &&
+             data.verificationStatus in ['unverified', 'pending_review', 'verified', 'rejected'] &&
+             (!('verificationMethod' in data) || data.verificationMethod in ['none', 'ktm_ocr', 'campus_email', 'manual_review']) &&
+             (!('detectedCampusName' in data) || (data.detectedCampusName is string && data.detectedCampusName.size() <= 120)) &&
+             (!('ocrConfidence' in data) || ((data.ocrConfidence is int || data.ocrConfidence is float) && data.ocrConfidence >= 0 && data.ocrConfidence <= 100)) &&
+             (!('ocrNotes' in data) || (data.ocrNotes is string && data.ocrNotes.size() <= 500)) &&
+             isValidStringList(data.votedCategories, 20) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function matchesCampusEmailInDpt(dptData) {
+      return request.auth.token.email_verified == true &&
+             request.auth.token.email != null &&
+             ('campusEmail' in dptData) &&
+             dptData.campusEmail is string &&
+             dptData.campusEmail.size() >= 3 &&
+             dptData.campusEmail.lower() == request.auth.token.email.lower();
+    }
+
+    function isValidCandidate(data) {
+      return isValidCategory(data.category) &&
+             data.faculty is string && data.faculty.size() <= 80 &&
+             data.ballotNumber is int && data.ballotNumber >= 1 && data.ballotNumber <= 99 &&
+             data.leaderName is string && data.leaderName.size() >= 2 && data.leaderName.size() <= 100 &&
+             data.deputyName is string && data.deputyName.size() <= 100 &&
+             data.tagline is string && data.tagline.size() <= 160 &&
+             data.vision is string && data.vision.size() >= 5 && data.vision.size() <= 1000 &&
+             isValidStringList(data.missions, 12) &&
+             data.featuredPrograms is list && data.featuredPrograms.size() <= 10 &&
+             data.active is bool &&
+             data.voteCount is int && data.voteCount >= 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBallotReceipt(data) {
+      return isValidId(data.userId) &&
+             isValidId(data.nim) && data.nim.size() >= 3 && data.nim.size() <= 32 &&
+             isValidId(data.electionCycleId) && data.electionCycleId.size() <= 64 &&
+             isValidCategory(data.category) &&
+             data.faculty is string && data.faculty.size() <= 80 &&
+             (!('deviceHash' in data) || (data.deviceHash is string && data.deviceHash.size() <= 128)) &&
+             data.receiptHash is string && data.receiptHash.size() >= 16 && data.receiptHash.size() <= 128 &&
+             data.votedAt is timestamp && data.votedAt <= request.time;
+    }
+
+    function isValidAuditLog(data) {
+      return isValidId(data.actorUid) &&
+             data.actorLabel is string && data.actorLabel.size() >= 1 && data.actorLabel.size() <= 120 &&
+             data.actionType is string && data.actionType.size() >= 1 && data.actionType.size() <= 60 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isCategoryOpenInConfig(cfg, category, faculty) {
+      return cfg.votingOpen == true &&
+             (!('votingStartAt' in cfg) || cfg.votingStartAt == null || request.time >= cfg.votingStartAt) &&
+             (!('votingEndAt' in cfg) || cfg.votingEndAt == null || request.time <= cfg.votingEndAt) && (
+        (category == 'BEM_UNIV' && cfg.enableBem == true) ||
+        (category == 'DPM_UNIV' && cfg.enableDpmUniv == true) ||
+        (category == 'DPM_FAK' && cfg.enableDpmFak == true && faculty in cfg.activeDpmFaculties)
+      );
+    }
+
+    function isValidUnisdaStudentEmail(email) {
+      return email.lower().matches('^[a-z0-9._\\-]+\\.(19|20)[0-9]{2}@mhs\\.unisda\\.ac\\.id$');
+    }
+
+    function isCampusVoterEmailAllowed() {
+      return (
+        request.auth.token.email_verified == true &&
+        request.auth.token.email != null &&
+        isValidUnisdaStudentEmail(request.auth.token.email)
+      ) ||
+      isAdmin() || (
+        request.auth.token.email_verified == true &&
+        request.auth.token.email != null && (
+          !exists(/databases/$(database)/documents/electionConfig/current) ||
+          !('requireCampusEmailDomain' in get(/databases/$(database)/documents/electionConfig/current).data) ||
+          get(/databases/$(database)/documents/electionConfig/current).data.requireCampusEmailDomain != true ||
+          (
+            'allowedCampusEmailDomains' in get(/databases/$(database)/documents/electionConfig/current).data &&
+            get(/databases/$(database)/documents/electionConfig/current).data.allowedCampusEmailDomains.size() > 0 &&
+            request.auth.token.email.lower().split('@').size() == 2 &&
+            request.auth.token.email.lower().split('@')[1] in get(/databases/$(database)/documents/electionConfig/current).data.allowedCampusEmailDomains &&
+            request.auth.token.email.lower().split('@')[1] != 'mhs.unisda.ac.id'
+          )
+        )
+      );
+    }
+
+    function isSingleDeviceEnforced() {
+      return exists(/databases/$(database)/documents/electionConfig/current) &&
+             'enforceSingleDevicePerVoter' in get(/databases/$(database)/documents/electionConfig/current).data &&
+             get(/databases/$(database)/documents/electionConfig/current).data.enforceSingleDevicePerVoter == true;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Election Config (/electionConfig/current)
+    match /electionConfig/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+                       isValidId(configId) &&
+                       isValidElectionConfig(incoming()) &&
+                       (
+                         isBootstrappedAdmin() ||
+                         !('enforceSingleDevicePerVoter' in incoming()) ||
+                         incoming().enforceSingleDevicePerVoter == true
+                       ) &&
+                       incoming().keys().hasAll([
+                         'campusName', 'supportedFaculties', 'electionCycleId',
+                         'electionTitle', 'votingOpen', 'showLiveResultsToVoters',
+                         'enableBem', 'enableDpmUniv', 'enableDpmFak',
+                         'activeDpmFaculties', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'campusName', 'campusAliasKeywords', 'nimFormatHint',
+                         'allowedCampusEmailDomains', 'requireCampusEmailDomain',
+                         'enforceSingleDevicePerVoter',
+                         'supportedFaculties', 'electionCycleId', 'electionTitle',
+                         'votingOpen', 'votingStartAt', 'votingEndAt',
+                         'showLiveResultsToVoters', 'enableBem',
+                         'bemScheduleText', 'enableDpmUniv', 'dpmUnivScheduleText',
+                         'enableDpmFak', 'activeDpmFaculties', 'dpmFakScheduleText',
+                         'updatedAt'
+                       ]);
+      allow update: if isAdmin() &&
+                       isValidId(configId) &&
+                       isValidElectionConfig(incoming()) &&
+                       (
+                         isBootstrappedAdmin() ||
+                         (
+                           (!('enforceSingleDevicePerVoter' in existing()) && (!('enforceSingleDevicePerVoter' in incoming()) || incoming().enforceSingleDevicePerVoter == true)) ||
+                           ('enforceSingleDevicePerVoter' in existing() && 'enforceSingleDevicePerVoter' in incoming() && incoming().enforceSingleDevicePerVoter == existing().enforceSingleDevicePerVoter)
+                         )
+                       ) &&
+                       incoming().keys().hasAll([
+                         'campusName', 'supportedFaculties', 'electionCycleId',
+                         'electionTitle', 'votingOpen', 'showLiveResultsToVoters',
+                         'enableBem', 'enableDpmUniv', 'enableDpmFak',
+                         'activeDpmFaculties', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'campusName', 'campusAliasKeywords', 'nimFormatHint',
+                         'allowedCampusEmailDomains', 'requireCampusEmailDomain',
+                         'enforceSingleDevicePerVoter',
+                         'supportedFaculties', 'electionCycleId', 'electionTitle',
+                         'votingOpen', 'votingStartAt', 'votingEndAt',
+                         'showLiveResultsToVoters', 'enableBem',
+                         'bemScheduleText', 'enableDpmUniv', 'dpmUnivScheduleText',
+                         'enableDpmFak', 'activeDpmFaculties', 'dpmFakScheduleText',
+                         'updatedAt'
+                       ]);
+      allow delete: if false;
+    }
+
+    // 2. Admins (/admins/{uid}) & Admin Email Whitelist (/adminEmails/{emailId})
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+                               isValidId(uid) &&
+                               incoming().userId == uid &&
+                               isValidAdminUser(incoming()) &&
+                               incoming().keys().hasAll(['userId', 'email', 'displayName', 'roleLabel', 'createdAt']) &&
+                               incoming().keys().hasOnly(['userId', 'email', 'displayName', 'roleLabel', 'createdAt']);
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    match /adminEmails/{emailId} {
+      allow get: if isSignedIn() &&
+                    isValidEmailId(emailId) &&
+                    (
+                      (request.auth.token.email_verified == true &&
+                       request.auth.token.email != null &&
+                       request.auth.token.email.lower() == emailId) ||
+                      isAdmin()
+                    );
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+                               isValidEmailId(emailId) &&
+                               emailId == emailId.lower() &&
+                               incoming().email.lower() == emailId &&
+                               isValidAdminEmail(incoming()) &&
+                               incoming().addedByUid == request.auth.uid &&
+                               incoming().keys().hasAll(['email', 'displayName', 'roleLabel', 'active', 'addedByUid', 'createdAt']) &&
+                               incoming().keys().hasOnly(['email', 'displayName', 'roleLabel', 'active', 'addedByUid', 'createdAt']);
+      allow delete: if isAdmin() &&
+                       isValidEmailId(emailId) &&
+                       emailId != 'soni.2024@mhs.unisda.ac.id' &&
+                       (request.auth.token.email == null || request.auth.token.email.lower() != emailId);
+    }
+
+    // 3. DPT Whitelist (/dpt/{nim}) - Admin writes; voters may only lookup exact NIM by ID
+    match /dpt/{nim} {
+      allow get: if isSignedIn() && isValidId(nim);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+                               isValidId(nim) &&
+                               incoming().nim == nim &&
+                               isValidDptEntry(incoming()) &&
+                               incoming().keys().hasAll([
+                                 'nim', 'fullName', 'normalizedName', 'faculty',
+                                 'studyProgram', 'eligible', 'updatedAt'
+                               ]) &&
+                               incoming().keys().hasOnly([
+                                 'nim', 'fullName', 'normalizedName', 'faculty',
+                                 'studyProgram', 'campusEmail', 'eligible', 'updatedAt'
+                               ]);
+      allow delete: if isAdmin() && isValidId(nim);
+    }
+
+    // 4. Atomic 1-NIM-1-Account Claims (/nimClaims/{nim})
+    match /nimClaims/{nim} {
+      allow get: if isSignedIn() && isValidId(nim);
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+                       isCampusVoterEmailAllowed() &&
+                       isValidId(nim) &&
+                       isValidNimClaim(incoming()) &&
+                       incoming().nim == nim &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['nim', 'userId', 'faculty', 'claimedAt']) &&
+                       incoming().keys().hasOnly(['nim', 'userId', 'faculty', 'claimedAt']) &&
+                       exists(/databases/$(database)/documents/dpt/$(nim)) &&
+                       get(/databases/$(database)/documents/dpt/$(nim)).data.eligible == true &&
+                       incoming().faculty == get(/databases/$(database)/documents/dpt/$(nim)).data.faculty &&
+                       !exists(/databases/$(database)/documents/nimClaims/$(nim)) &&
+                       existsAfter(/databases/$(database)/documents/voters/$(request.auth.uid)) &&
+                       getAfter(/databases/$(database)/documents/voters/$(request.auth.uid)).data.nim == nim &&
+                       getAfter(/databases/$(database)/documents/voters/$(request.auth.uid)).data.verificationStatus == 'verified' &&
+                       (
+                         !('verificationMethod' in getAfter(/databases/$(database)/documents/voters/$(request.auth.uid)).data) ||
+                         getAfter(/databases/$(database)/documents/voters/$(request.auth.uid)).data.verificationMethod != 'campus_email' ||
+                         matchesCampusEmailInDpt(get(/databases/$(database)/documents/dpt/$(nim)).data)
+                       ) &&
+                       (
+                         !isSingleDeviceEnforced() ||
+                         (
+                           'deviceHash' in getAfter(/databases/$(database)/documents/voters/$(request.auth.uid)).data &&
+                           isValidId(getAfter(/databases/$(database)/documents/voters/$(request.auth.uid)).data.deviceHash) &&
+                           existsAfter(/databases/$(database)/documents/deviceClaims/$(getAfter(/databases/$(database)/documents/voters/$(request.auth.uid)).data.deviceHash)) &&
+                           getAfter(/databases/$(database)/documents/deviceClaims/$(getAfter(/databases/$(database)/documents/voters/$(request.auth.uid)).data.deviceHash)).data.userId == request.auth.uid &&
+                           getAfter(/databases/$(database)/documents/deviceClaims/$(getAfter(/databases/$(database)/documents/voters/$(request.auth.uid)).data.deviceHash)).data.nim == nim
+                         )
+                       );
+      allow update: if false;
+      allow delete: if isBootstrappedAdmin() && isValidId(nim);
+    }
+
+    // 4b. Atomic 1-Device-1-Student-Account/NIM Claims (/deviceClaims/{deviceHash})
+    match /deviceClaims/{deviceHash} {
+      allow get: if isSignedIn() && isValidId(deviceHash);
+      allow list: if isBootstrappedAdmin();
+      allow create: if isSignedIn() &&
+                       isCampusVoterEmailAllowed() &&
+                       isValidId(deviceHash) &&
+                       isValidDeviceClaim(incoming()) &&
+                       incoming().deviceHash == deviceHash &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['deviceHash', 'userId', 'emailMasked', 'nim', 'deviceModel', 'claimedAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['deviceHash', 'userId', 'emailMasked', 'nim', 'deviceModel', 'claimedAt', 'updatedAt']) &&
+                       !exists(/databases/$(database)/documents/deviceClaims/$(deviceHash)) &&
+                       existsAfter(/databases/$(database)/documents/voters/$(request.auth.uid)) &&
+                       getAfter(/databases/$(database)/documents/voters/$(request.auth.uid)).data.deviceHash == deviceHash;
+      allow update: if isSignedIn() &&
+                       isCampusVoterEmailAllowed() &&
+                       isValidId(deviceHash) &&
+                       isValidDeviceClaim(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().deviceHash == existing().deviceHash &&
+                       incoming().claimedAt == existing().claimedAt &&
+                       (existing().nim == '' || incoming().nim == existing().nim) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nim', 'deviceModel', 'updatedAt']);
+      allow delete: if isBootstrappedAdmin() && isValidId(deviceHash);
+    }
+
+    // 5. Voter Profiles (/voters/{uid})
+    match /voters/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isSignedIn() &&
+                       isValidId(uid) &&
+                       request.auth.uid == uid &&
+                       isValidVoterProfile(incoming()) &&
+                       incoming().userId == uid &&
+                       incoming().votedCategories.size() == 0 &&
+                       incoming().keys().hasAll(['userId', 'email', 'verificationStatus', 'votedCategories', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'email', 'nim', 'fullName', 'faculty',
+                         'studyProgram', 'deviceHash', 'verificationStatus', 'verificationMethod',
+                         'detectedCampusName', 'ocrConfidence', 'ocrNotes',
+                         'votedCategories', 'updatedAt'
+                       ]) &&
+                       (
+                         !('deviceHash' in incoming()) ||
+                         incoming().deviceHash == '' ||
+                         (
+                           isValidId(incoming().deviceHash) &&
+                           existsAfter(/databases/$(database)/documents/deviceClaims/$(incoming().deviceHash)) &&
+                           getAfter(/databases/$(database)/documents/deviceClaims/$(incoming().deviceHash)).data.userId == uid
+                         )
+                       ) &&
+                       (
+                         incoming().verificationStatus in ['unverified', 'pending_review'] ||
+                         (
+                           incoming().verificationStatus == 'verified' &&
+                           isCampusVoterEmailAllowed() &&
+                           'nim' in incoming() && isValidId(incoming().nim) &&
+                           exists(/databases/$(database)/documents/dpt/$(incoming().nim)) &&
+                           get(/databases/$(database)/documents/dpt/$(incoming().nim)).data.eligible == true &&
+                           'faculty' in incoming() &&
+                           incoming().faculty == get(/databases/$(database)/documents/dpt/$(incoming().nim)).data.faculty &&
+                           existsAfter(/databases/$(database)/documents/nimClaims/$(incoming().nim)) &&
+                           getAfter(/databases/$(database)/documents/nimClaims/$(incoming().nim)).data.userId == uid &&
+                           (
+                             !('verificationMethod' in incoming()) ||
+                             incoming().verificationMethod != 'campus_email' ||
+                             matchesCampusEmailInDpt(get(/databases/$(database)/documents/dpt/$(incoming().nim)).data)
+                           )
+                         )
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(uid) &&
+                       isValidVoterProfile(incoming()) &&
+                       incoming().userId == existing().userId && (
+                         // Branch 1a: Primary Admin (soni.2024@mhs.unisda.ac.id) full voter edit including deviceHash unlock
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'nim', 'fullName', 'faculty', 'studyProgram', 'deviceHash',
+                             'verificationStatus', 'verificationMethod', 'ocrNotes', 'updatedAt'
+                           ]) &&
+                           isBootstrappedAdmin()
+                         ) ||
+                         // Branch 1b: Delegated Panitia approval / rejection / correction (cannot modify deviceHash)
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'nim', 'fullName', 'faculty', 'studyProgram',
+                             'verificationStatus', 'verificationMethod', 'ocrNotes', 'updatedAt'
+                           ]) &&
+                           isAdmin()
+                         ) ||
+                         // Branch 5: Voter binds deviceHash atomically with /deviceClaims/{deviceHash}
+                         (
+                           request.auth.uid == uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['deviceHash', 'updatedAt']) &&
+                           (!('deviceHash' in existing()) || existing().deviceHash == '') &&
+                           'deviceHash' in incoming() &&
+                           isValidId(incoming().deviceHash) &&
+                           incoming().deviceHash.size() >= 16 &&
+                           isCampusVoterEmailAllowed() &&
+                           existsAfter(/databases/$(database)/documents/deviceClaims/$(incoming().deviceHash)) &&
+                           getAfter(/databases/$(database)/documents/deviceClaims/$(incoming().deviceHash)).data.userId == uid
+                         ) ||
+                         // Branch 4: Voter casts ballot and appends category key atomically
+                         (
+                           request.auth.uid == uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['votedCategories', 'updatedAt']) &&
+                           existing().verificationStatus == 'verified' &&
+                           incoming().verificationStatus == 'verified' &&
+                           incoming().nim == existing().nim &&
+                           incoming().faculty == existing().faculty &&
+                           incoming().votedCategories.size() == existing().votedCategories.size() + 1 &&
+                           incoming().votedCategories.hasAll(existing().votedCategories)
+                         ) ||
+                         // Branch 3: Voter submits / updates KTM scan or no-KTM campus request for pending_review
+                         (
+                           request.auth.uid == uid &&
+                           existing().verificationStatus != 'verified' &&
+                           incoming().verificationStatus in ['unverified', 'pending_review'] &&
+                           incoming().votedCategories == existing().votedCategories &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'nim', 'fullName', 'faculty', 'studyProgram',
+                             'verificationStatus', 'verificationMethod', 'detectedCampusName',
+                             'ocrConfidence', 'ocrNotes', 'updatedAt'
+                           ])
+                         ) ||
+                         // Branch 2: Voter self-verification with AI OCR or Verified Campus Email + atomic nimClaim
+                         (
+                           request.auth.uid == uid &&
+                           existing().verificationStatus != 'verified' &&
+                           incoming().verificationStatus == 'verified' &&
+                           incoming().votedCategories == existing().votedCategories &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'nim', 'fullName', 'faculty', 'studyProgram', 'deviceHash',
+                             'verificationStatus', 'verificationMethod', 'detectedCampusName',
+                             'ocrConfidence', 'ocrNotes', 'updatedAt'
+                           ]) &&
+                           (
+                             (
+                               (!('deviceHash' in existing()) || existing().deviceHash == '') &&
+                               (
+                                 !('deviceHash' in incoming()) ||
+                                 incoming().deviceHash == '' ||
+                                 (
+                                   isValidId(incoming().deviceHash) &&
+                                   incoming().deviceHash.size() >= 16 &&
+                                   existsAfter(/databases/$(database)/documents/deviceClaims/$(incoming().deviceHash)) &&
+                                   getAfter(/databases/$(database)/documents/deviceClaims/$(incoming().deviceHash)).data.userId == uid
+                                 )
+                               )
+                             ) ||
+                             (
+                               'deviceHash' in existing() &&
+                               existing().deviceHash != '' &&
+                               'deviceHash' in incoming() &&
+                               incoming().deviceHash == existing().deviceHash
+                             )
+                           ) &&
+                           isCampusVoterEmailAllowed() &&
+                           'nim' in incoming() && isValidId(incoming().nim) &&
+                           exists(/databases/$(database)/documents/dpt/$(incoming().nim)) &&
+                           get(/databases/$(database)/documents/dpt/$(incoming().nim)).data.eligible == true &&
+                           'faculty' in incoming() &&
+                           incoming().faculty == get(/databases/$(database)/documents/dpt/$(incoming().nim)).data.faculty &&
+                           existsAfter(/databases/$(database)/documents/nimClaims/$(incoming().nim)) &&
+                           getAfter(/databases/$(database)/documents/nimClaims/$(incoming().nim)).data.userId == uid &&
+                           (
+                             !('verificationMethod' in incoming()) ||
+                             incoming().verificationMethod != 'campus_email' ||
+                             matchesCampusEmailInDpt(get(/databases/$(database)/documents/dpt/$(incoming().nim)).data)
+                           )
+                         )
+                       );
+      allow delete: if false;
+    }
+
+    // 6. Candidates (/candidates/{candidateId})
+    match /candidates/{candidateId} {
+      allow get: if isSignedIn() && isValidId(candidateId);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.active == true);
+      allow create: if isAdmin() &&
+                       isValidId(candidateId) &&
+                       isValidCandidate(incoming()) &&
+                       incoming().voteCount == 0 &&
+                       incoming().keys().hasAll([
+                         'category', 'faculty', 'ballotNumber', 'leaderName', 'deputyName',
+                         'tagline', 'vision', 'missions', 'featuredPrograms',
+                         'active', 'voteCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'category', 'faculty', 'ballotNumber', 'leaderName', 'deputyName',
+                         'tagline', 'vision', 'missions', 'featuredPrograms',
+                         'active', 'voteCount', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isSignedIn() &&
+                       isValidId(candidateId) &&
+                       isValidCandidate(incoming()) &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Branch 1: Admin edits candidate profile
+                         (
+                           isAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'category', 'faculty', 'ballotNumber', 'leaderName', 'deputyName',
+                             'tagline', 'vision', 'missions', 'featuredPrograms',
+                             'active', 'updatedAt'
+                           ])
+                         ) ||
+                         // Branch 2: Verified voter increments voteCount by +1 atomically with ballotReceipt
+                         (
+                           existing().active == true &&
+                           incoming().voteCount == existing().voteCount + 1 &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['voteCount', 'updatedAt']) &&
+                           isCategoryOpenInConfig(
+                             get(/databases/$(database)/documents/electionConfig/current).data,
+                             existing().category,
+                             existing().faculty
+                           ) &&
+                           get(/databases/$(database)/documents/voters/$(request.auth.uid)).data.verificationStatus == 'verified' &&
+                           (
+                             existing().category != 'DPM_FAK' ||
+                             get(/databases/$(database)/documents/voters/$(request.auth.uid)).data.faculty == existing().faculty
+                           ) &&
+                           !exists(/databases/$(database)/documents/ballotReceipts/$(request.auth.uid + '_' + get(/databases/$(database)/documents/electionConfig/current).data.electionCycleId + '_' + existing().category)) &&
+                           existsAfter(/databases/$(database)/documents/ballotReceipts/$(request.auth.uid + '_' + get(/databases/$(database)/documents/electionConfig/current).data.electionCycleId + '_' + existing().category))
+                         )
+                       );
+      allow delete: if isAdmin() && isValidId(candidateId);
+    }
+
+    // 7. Ballot Receipts (/ballotReceipts/{receiptId}) - Immutable 1 per {uid}_{cycleId}_{category}
+    match /ballotReceipts/{receiptId} {
+      allow get: if isSignedIn() && isValidId(receiptId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isCampusVoterEmailAllowed() &&
+                       isValidId(receiptId) &&
+                       isValidBallotReceipt(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       receiptId == request.auth.uid + '_' + incoming().electionCycleId + '_' + incoming().category &&
+                       incoming().keys().hasAll([
+                         'userId', 'nim', 'electionCycleId', 'category',
+                         'faculty', 'receiptHash', 'votedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'nim', 'electionCycleId', 'category',
+                         'faculty', 'deviceHash', 'receiptHash', 'votedAt'
+                       ]) &&
+                       incoming().electionCycleId == get(/databases/$(database)/documents/electionConfig/current).data.electionCycleId &&
+                       isCategoryOpenInConfig(
+                         get(/databases/$(database)/documents/electionConfig/current).data,
+                         incoming().category,
+                         incoming().faculty
+                       ) &&
+                       get(/databases/$(database)/documents/voters/$(request.auth.uid)).data.verificationStatus == 'verified' &&
+                       incoming().nim == get(/databases/$(database)/documents/voters/$(request.auth.uid)).data.nim &&
+                       (
+                         incoming().category != 'DPM_FAK' ||
+                         incoming().faculty == get(/databases/$(database)/documents/voters/$(request.auth.uid)).data.faculty
+                       ) &&
+                       (
+                         !isSingleDeviceEnforced() ||
+                         (
+                           'deviceHash' in incoming() &&
+                           isValidId(incoming().deviceHash) &&
+                           'deviceHash' in get(/databases/$(database)/documents/voters/$(request.auth.uid)).data &&
+                           get(/databases/$(database)/documents/voters/$(request.auth.uid)).data.deviceHash == incoming().deviceHash &&
+                           exists(/databases/$(database)/documents/deviceClaims/$(incoming().deviceHash)) &&
+                           get(/databases/$(database)/documents/deviceClaims/$(incoming().deviceHash)).data.userId == request.auth.uid
+                         )
+                       ) &&
+                       !exists(/databases/$(database)/documents/ballotReceipts/$(receiptId)) &&
+                       existsAfter(/databases/$(database)/documents/voters/$(request.auth.uid));
+      allow update, delete: if false;
+    }
+
+    // 8. Audit Logs (/auditLogs/{logId})
+    match /auditLogs/{logId} {
+      allow get: if isAdmin() || (isSignedIn() && isValidId(logId) && existing().actorUid == request.auth.uid);
+      allow list: if isAdmin() || (isSignedIn() && resource.data.actorUid == request.auth.uid);
+      allow create: if isSignedIn() &&
+                       isValidId(logId) &&
+                       isValidAuditLog(incoming()) &&
+                       incoming().actorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['actorUid', 'actorLabel', 'actionType', 'summary', 'createdAt']) &&
+                       incoming().keys().hasOnly(['actorUid', 'actorLabel', 'actionType', 'summary', 'createdAt']);
+      allow update, delete: if false;
+    }
+  }
+}
